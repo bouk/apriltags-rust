@@ -1,0 +1,28 @@
+[package]
+name = "apriltag"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "AprilTag detection, bit-identical to the C library (faster3 branch)."
+repository = "https://github.com/bouk/apriltags-rust"
+license = "BSD-2-Clause"
+
+[lib]
+name = "apriltag"
+
+[[bin]]
+name = "apriltag_demo"
+path = "src/bin/apriltag_demo.rs"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+debug = 1
+
+[profile.dev]
+opt-level = 1
+
+[dependencies]
+libc = "0.2.191"
