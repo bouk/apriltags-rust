@@ -615,30 +615,23 @@ fn bucket_sort(a: &[u64], bk: &[u32], cnt: &mut [u32], out: &mut [u64]) -> bool 
     }
     // from the end: keys with equal high parts get ascending ~index order
     for i in (0..n).rev() {
-        // SAFETY: bk[i] < cnt.len() (checked in the counting loop), and the
-        // positions of a bucket are below the sum of all counts, n.
-        unsafe {
-            let c = cnt.get_unchecked_mut(at(bk, i) as usize);
-            set(out, *c as usize, at(a, i));
-            *c += 1;
-        }
+        let c = &mut cnt[bk[i] as usize];
+        out[*c as usize] = a[i];
+        *c += 1;
     }
     let mut moves = 0;
     for i in 1..n {
-        // SAFETY: 0 < j <= i < n.
-        unsafe {
-            let k = at(out, i);
-            if k < at(out, i - 1) {
-                let mut j = i;
-                while j > 0 && at(out, j - 1) > k {
-                    set(out, j, at(out, j - 1));
-                    j -= 1;
-                }
-                set(out, j, k);
-                moves += i - j;
-                if moves > BUCKET_MOVES * n {
-                    return false;
-                }
+        let k = out[i];
+        if k < out[i - 1] {
+            let mut j = i;
+            while j > 0 && out[j - 1] > k {
+                out[j] = out[j - 1];
+                j -= 1;
+            }
+            out[j] = k;
+            moves += i - j;
+            if moves > BUCKET_MOVES * n {
+                return false;
             }
         }
     }
@@ -760,20 +753,16 @@ simd_fn! {
         let n = hi - lo + 1;
         let u0 = lo + ksz;
         let l0 = lo - ksz - 1;
+        // the upper and the lower end of each window: n elements each
+        let (umx, lmx) = (&amx[u0..u0 + n], &amx[l0..l0 + n]);
+        let (umy, lmy) = (&amy[u0..u0 + n], &amy[l0..l0 + n]);
+        let (umxx, lmxx) = (&amxx[u0..u0 + n], &amxx[l0..l0 + n]);
+        let (umxy, lmxy) = (&amxy[u0..u0 + n], &amxy[l0..l0 + n]);
+        let (umyy, lmyy) = (&amyy[u0..u0 + n], &amyy[l0..l0 + n]);
+        let (uw, lw) = (&aw[u0..u0 + n], &aw[l0..l0 + n]);
+        let out = &mut errs[lo..lo + n];
         for k in 0..n {
-            // SAFETY: u0 + k <= hi + ksz < sz, and l0 + k < lo + k <= hi.
-            unsafe {
-                let e = moment_error(
-                    at(amx, u0 + k) - at(amx, l0 + k),
-                    at(amy, u0 + k) - at(amy, l0 + k),
-                    at(amxx, u0 + k) - at(amxx, l0 + k),
-                    at(amxy, u0 + k) - at(amxy, l0 + k),
-                    at(amyy, u0 + k) - at(amyy, l0 + k),
-                    at(aw, u0 + k) - at(aw, l0 + k),
-                    nn,
-                );
-                set(errs, lo + k, e);
-            }
+            out[k] = moment_error(umx[k] - lmx[k], umy[k] - lmy[k], umxx[k] - lmxx[k], umxy[k] - lmxy[k], umyy[k] - lmyy[k], uw[k] - lw[k], nn);
         }
     }
 }
@@ -830,11 +819,8 @@ simd_fn! {
         let n = out.len();
         assert!(amx.len() == n && amy.len() == n && amxx.len() == n && amxy.len() == n && amyy.len() == n && aw.len() == n);
         for k in 0..n {
-            // SAFETY: k < n, the length of all slices.
-            unsafe {
-                let e = moment_error(at(amx, k), at(amy, k), at(amxx, k), at(amxy, k), at(amyy, k), at(aw, k), nn);
-                set(out, k, e);
-            }
+            let e = moment_error(amx[k], amy[k], amxx[k], amxy[k], amyy[k], aw[k], nn);
+            out[k] = e;
         }
     }
 }
@@ -909,13 +895,10 @@ fn quad_segment_maxima(qtp: &QuadThreshParams, sc: &mut QuadScratch, kern: &[f64
     // write each candidate, and keep it by moving on (no branch): at
     // index i, nmaxima <= i + 1 < sz
     for i in 0..sz - 2 {
-        // SAFETY: i + 2 < sz, and nmaxima <= i + 1.
-        unsafe {
-            let e = at(errs, i + 1);
-            set(maxima, nmaxima, i + 1);
-            set(maxima_errs, nmaxima, e);
-            nmaxima += ((e > at(errs, i + 2)) & (e > at(errs, i))) as usize;
-        }
+        let e = errs[i + 1];
+        maxima[nmaxima] = i + 1;
+        maxima_errs[nmaxima] = e;
+        nmaxima += ((e > errs[i + 2]) & (e > errs[i])) as usize;
     }
     if errs[sz - 1] > errs[0] && errs[sz - 1] > errs[sz - 2] {
         maxima[nmaxima] = sz - 1;
@@ -1102,35 +1085,32 @@ simd_fn! {
         assert!(pmy.len() == n && pmxx.len() == n && pmxy.len() == n && pmyy.len() == n && pw.len() == n && pn.len() == n);
         assert!(onx.len() == n && ony.len() == n && oerr.len() == n && omse.len() == n);
         for k in 0..n {
-            // SAFETY: k < n, the length of all slices.
-            unsafe {
-                let w = at(pw, k);
-                let ex = at(pmx, k) / w;
-                let ey = at(pmy, k) / w;
-                let cxx = at(pmxx, k) / w - ex * ex;
-                let cxy = at(pmxy, k) / w - ex * ey;
-                let cyy = at(pmyy, k) / w - ey * ey;
-                let root = (((cxx - cyy) * (cxx - cyy) + 4.0 * cxy * cxy) as f32).sqrt() as f64;
-                let eig_small = 0.5 * (cxx + cyy - root);
-                let eig = 0.5 * (cxx + cyy + root);
-                let nx1 = cxx - eig;
-                let ny1 = cxy;
-                let m1 = nx1 * nx1 + ny1 * ny1;
-                let nx2 = cxy;
-                let ny2 = cyy - eig;
-                let m2 = nx2 * nx2 + ny2 * ny2;
-                let big = m1 > m2;
-                let nx = if big { nx1 } else { nx2 };
-                let ny = if big { ny1 } else { ny2 };
-                let m = if big { m1 } else { m2 };
-                // length >= 0 (or NaN): the same test as !(abs(length) < 1e-12)
-                let length = (m as f32).sqrt() as f64;
-                let ok = !(length < 1e-12);
-                set(onx, k, if ok { nx / length } else { 0.0 });
-                set(ony, k, if ok { ny / length } else { 0.0 });
-                set(oerr, k, at(pn, k) * eig_small);
-                set(omse, k, eig_small);
-            }
+            let w = pw[k];
+            let ex = pmx[k] / w;
+            let ey = pmy[k] / w;
+            let cxx = pmxx[k] / w - ex * ex;
+            let cxy = pmxy[k] / w - ex * ey;
+            let cyy = pmyy[k] / w - ey * ey;
+            let root = (((cxx - cyy) * (cxx - cyy) + 4.0 * cxy * cxy) as f32).sqrt() as f64;
+            let eig_small = 0.5 * (cxx + cyy - root);
+            let eig = 0.5 * (cxx + cyy + root);
+            let nx1 = cxx - eig;
+            let ny1 = cxy;
+            let m1 = nx1 * nx1 + ny1 * ny1;
+            let nx2 = cxy;
+            let ny2 = cyy - eig;
+            let m2 = nx2 * nx2 + ny2 * ny2;
+            let big = m1 > m2;
+            let nx = if big { nx1 } else { nx2 };
+            let ny = if big { ny1 } else { ny2 };
+            let m = if big { m1 } else { m2 };
+            // length >= 0 (or NaN): the same test as !(abs(length) < 1e-12)
+            let length = (m as f32).sqrt() as f64;
+            let ok = !(length < 1e-12);
+            onx[k] = if ok { nx / length } else { 0.0 };
+            ony[k] = if ok { ny / length } else { 0.0 };
+            oerr[k] = pn[k] * eig_small;
+            omse[k] = eig_small;
         }
     }
 }
@@ -1256,8 +1236,7 @@ fn fit_quad(
         let (mut smx, mut smy, mut smxx, mut smyy, mut smxy, mut sw) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         for k in 0..sz {
             let src = !(keys[k] as u32) as usize;
-            // SAFETY: the keys hold the complements of the indices 0..sz (point_keys); the sorts only move keys.
-            let (w, p) = unsafe { (at(wb, src), at(pts, src)) };
+            let (w, p) = (wb[src], pts[src]);
             let fx = p.x as f64 * 0.5 + 0.5;
             let fy = p.y as f64 * 0.5 + 0.5;
             smx += w * fx;

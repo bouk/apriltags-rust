@@ -65,5 +65,16 @@ more: the noise is approximately 5%.
   it against `keysort4` on all clusters of the bench images. Clusters of
   `RADIX_MIN` points or more use `bucket_sort` (`src/quads.rs`), with
   `keysort_blocks` as the fallback.
+- Use `unsafe` only where a measurement shows that the safe form is
+  slower. Loops with indices that the compiler can prove from the slice
+  lengths use plain indexing (make slices of the exact length first).
+  The unchecked loads and stores that stay are at indices from data: the
+  radix scatter, the run-length encoding, `emit_row`, the union-find,
+  the gradient gather and the edge refinement gather. Bounds checks on
+  all of them cost 17% in the threshold stage, 12% in decode and 5% in
+  the quad fit. A safe `pt_of_bits` and a saturating cast in `ctrunc`
+  were not kept (hot paths, no gain to remove them). A build that fuses
+  `a * b + c` into FMA gave no gain (within the noise), so the code has
+  none and the output stays bit-identical.
 - Results must not depend on which thread does a job, or in which order
   results arrive: merge them by job index.

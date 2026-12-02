@@ -8,7 +8,7 @@
 //! sweep over all rows, with the clusters ordered by (hash bucket, id) for
 //! the bucket count the task size selects. That order is reproduced here.
 
-use crate::simd::{at, set, simd_fn};
+use crate::simd::{at, simd_fn};
 use crate::stack::{SVec, Stack, Stacks, filled};
 use crate::types::{Pt, Run, UfNode, pt_of_bits};
 use crate::unionfind::TASKS_PER_THREAD;
@@ -235,18 +235,15 @@ simd_fn! {
         let w = a.len();
         assert!(w >= 3 && b.len() == w && oa.len() == w && ob.len() == w && e.len() == w);
         for x in 0..w - 2 {
-            // SAFETY: x + 2 < w, the length of all five slices.
-            unsafe {
-                let v = at(a, x + 1);
-                let c10 = opp(v, at(a, x + 2)) & at(oa, x + 2);
-                let c01 = opp(v, at(b, x + 1)) & at(ob, x + 1);
-                let c11 = opp(v, at(b, x + 2)) & at(ob, x + 2);
-                let cm1 = opp(v, at(b, x)) & at(ob, x);
-                // the (1,1) point of the pixel to the left
-                let p11 = opp(at(a, x), at(b, x + 1)) & at(oa, x) & at(ob, x + 1);
-                let m = c10 | (c01 << 1) | ((cm1 & (p11 ^ 1)) << 2) | (c11 << 3);
-                set(e, x + 1, m & at(oa, x + 1).wrapping_mul(15));
-            }
+            let v = a[x + 1];
+            let c10 = opp(v, a[x + 2]) & oa[x + 2];
+            let c01 = opp(v, b[x + 1]) & ob[x + 1];
+            let c11 = opp(v, b[x + 2]) & ob[x + 2];
+            let cm1 = opp(v, b[x]) & ob[x];
+            // the (1,1) point of the pixel to the left
+            let p11 = opp(a[x], b[x + 1]) & oa[x] & ob[x + 1];
+            let m = c10 | (c01 << 1) | ((cm1 & (p11 ^ 1)) << 2) | (c11 << 3);
+            e[x + 1] = m & oa[x + 1].wrapping_mul(15);
         }
         // x = 1 has no pixel to the left in the C loop
         if (a[1] ^ b[0]) == 255 && oa[1] != 0 && ob[0] != 0 {

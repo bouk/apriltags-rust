@@ -2,7 +2,7 @@
 //! and the removal of overlapping detections.
 //! The arithmetic mirrors the C library's AVX2 build bit for bit.
 
-use crate::simd::{at, prefetch, set, simd_fn};
+use crate::simd::{prefetch, simd_fn};
 use crate::stack::{SVec, Stack, filled};
 use crate::types::{Detection, Family, Quad};
 
@@ -537,8 +537,7 @@ fn bilinear1(im: &[u8], s: usize, xi: i64, yi: i64, a: f64, b: f64) -> f64 {
 #[inline(always)]
 fn pixels_at(im: &[u8], s: usize, i: usize) -> [f64; 4] {
     if i.wrapping_add(s + 1) < im.len() && i < im.len() {
-        // SAFETY: i + s + 1 is in the image, and so are the three smaller indices.
-        return unsafe { [at(im, i) as f64, at(im, i + 1) as f64, at(im, i + s) as f64, at(im, i + s + 1) as f64] };
+        return [im[i] as f64, im[i + 1] as f64, im[i + s] as f64, im[i + s + 1] as f64];
     }
     [0.0; 4]
 }
@@ -705,14 +704,10 @@ fn refine_batch(im: &[u8], s: usize, x0: f64, y0: f64, nx: f64, ny: f64, buf: &m
         let p11 = (p >> 24) as f64;
         g[j] = ((na * nb) * p00 + (a * nb) * p01) + ((na * b) * p10 + (a * b) * p11);
     }
-    for k in 0..n {
-        // SAFETY: k + 8 < m.
-        unsafe {
-            let g1 = at(g, k + 8);
-            let g2 = at(g, k);
-            let d = g2 - g1;
-            set(wgt, k, if !(g1 < g2) { d * d } else { 0.0 });
-        }
+    // g1 is 8 steps after g2
+    for ((w, &g2), &g1) in wgt[..n].iter_mut().zip(&g[..n]).zip(&g[8..n + 8]) {
+        let d = g2 - g1;
+        *w = if !(g1 < g2) { d * d } else { 0.0 };
     }
 }
 
