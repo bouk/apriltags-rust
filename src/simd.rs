@@ -4,22 +4,24 @@
 //! No version contracts `a * b + c` (Rust never does), so all versions
 //! give the same bits.
 
+#[cfg(target_arch = "x86_64")]
 use std::sync::atomic::{AtomicU8, Ordering};
 
+// Other processors have one version: the base (NEON on aarch64).
+#[cfg(target_arch = "x86_64")]
 static LEVEL: AtomicU8 = AtomicU8::new(0xff);
 
 /// 0: base, 1: AVX2, 2: AVX-512.
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 pub fn level() -> u8 {
     let l = LEVEL.load(Ordering::Relaxed);
     if l != 0xff { l } else { detect() }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[cold]
 fn detect() -> u8 {
-    #[cfg(not(target_arch = "x86_64"))]
-    let mut l = 0;
-    #[cfg(target_arch = "x86_64")]
     let mut l = {
         let v3 = is_x86_feature_detected!("avx2")
             && is_x86_feature_detected!("fma")

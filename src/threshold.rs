@@ -249,7 +249,23 @@ unsafe fn ne64_base(a: *const u8, b: *const u8) -> u64 {
     !m
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(target_arch = "aarch64")]
+unsafe fn ne64_base(a: *const u8, b: *const u8) -> u64 {
+    use std::arch::aarch64::*;
+    // NEON has no movemask: weight the lanes of each 8-byte half with
+    // 1, 2, .., 128 and add pairs three times, which gives byte i of the
+    // result from lanes 8i .. 8i + 8.
+    const W: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+    // SAFETY: the caller's contract; NEON is part of aarch64.
+    unsafe {
+        let wt = vld1q_u8(W.as_ptr());
+        let ne = |q: usize| vandq_u8(vmvnq_u8(vceqq_u8(vld1q_u8(a.add(16 * q)), vld1q_u8(b.add(16 * q)))), wt);
+        let t = vpaddq_u8(vpaddq_u8(ne(0), ne(1)), vpaddq_u8(ne(2), ne(3)));
+        vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(t, t)))
+    }
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 unsafe fn ne64_base(a: *const u8, b: *const u8) -> u64 {
     let mut m = 0u64;
     for i in 0..64 {
@@ -360,5 +376,38 @@ pub(crate) fn rle_image(st: &Stack, t: &[u8], w: usize, h: usize, runs: &mut SVe
         let n = rle_row(&t[y * w..(y + 1) * w], &mut buf, &mut pb);
         runs.extend_from_slice(&buf[..n]);
         row_off.push(runs.len() as u32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::change_masks;
+
+    /// change_masks against a bit-by-bit loop, on rows of all lengths
+    /// around the 64-pixel blocks, with few and with many changes.
+    #[test]
+    fn change_masks_matches_scalar() {
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for len in 2usize..300 {
+            for density in [2, 16, 256] {
+                let row: Vec<u8> = (0..len).map(|_| if rnd() % density == 0 { [0, 127, 255][(rnd() % 3) as usize] } else { 0 }).collect();
+                let n = len - 1;
+                let mut pb = vec![0u64; n.div_ceil(64)];
+                change_masks(&row, &mut pb);
+                for (k, &word) in pb.iter().enumerate() {
+                    for i in 0..64 {
+                        let x = 64 * k + i;
+                        let want = x < n && row[x + 1] != row[x];
+                        assert_eq!(word >> i & 1 == 1, want, "len {len} bit {x}");
+                    }
+                }
+            }
+        }
     }
 }

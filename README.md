@@ -18,7 +18,8 @@ and it keeps the design of that port. Pose estimation is not included.
 - It needs Rust 1.100 or later: the arrays of a frame use the `Allocator`
   API (`Vec<T, &Stack>`), which that release made stable.
 - It needs a Unix system (`mmap`). The SIMD versions are for x86-64; other
-  processors run the base version.
+  processors run the base version. On aarch64 the compiler vectorizes the
+  base version with NEON, and the run-length encoding has a NEON path.
 
 ## Use
 
